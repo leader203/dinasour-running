@@ -4,8 +4,49 @@ import time
 import random
 import pygame
 import sqlite3
+import os
 from modules.sprites import Dinosaur, Cactus, Ptera, Ground, Cloud, preload_resources
-from modules.interface import GameStartInterface, GameEndInterface
+from modules.interface import GameStartInterface, GameEndInterface, ModeSelectInterface
+
+
+def ai_demo():
+    """AI演示模式 - 观看训练好的AI玩游戏"""
+    model_path = "dino_model_best.pt"
+    if not os.path.exists(model_path):
+        print("未找到AI模型文件！请先进行AI训练。")
+        return
+    
+    import torch
+    from dqn_agent import DQNAgent
+    from dino_env import DinoGameEnv
+    
+    device = 'cuda' if torch.cuda.is_available() else 'cpu'
+    agent = DQNAgent(device=device)
+    agent.load(model_path)
+    agent.epsilon = 0
+    
+    env = DinoGameEnv(render=True)
+    state = env.reset()
+    done = False
+    obstacles_passed = 0
+    
+    print("AI演示模式 - 按ESC或关闭窗口退出")
+    
+    while not done:
+        for event in pygame.event.get():
+            if event.type == pygame.QUIT:
+                done = True
+            elif event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    done = True
+        
+        if not done:
+            action = agent.act(state, training=False)
+            state, _, done, info = env.step(action)
+            obstacles_passed = info['obstacles_passed']
+    
+    env.close()
+    print(f"AI演示结束: 通过 {obstacles_passed} 个障碍, 得分 {info['score']}")
 
 
 def main(highest_score):
@@ -16,27 +57,15 @@ def main(highest_score):
     Returns:
         tuple: (是否继续游戏, 当前最高分)
     """
-    # 初始化Pygame和游戏窗口
-    pygame.init()
-    pygame.mixer.init()
-    screen = pygame.display.set_mode(core.SCREENSIZE)
-    pygame.display.set_caption('Dino Rush')
+    screen = pygame.display.get_surface()
     
-    # 预加载所有资源（防止游戏卡顿）
-    print("正在加载资源...")
-    preload_resources(core.IMAGE_PATHS)
-    print("资源加载完成！")
-    
-    # 加载所有音效文件
     sounds = {}
-    # 提示：遍历core.AUDIO_PATHS加载音效
     for key, path in core.AUDIO_PATHS.items():
         try:
             sounds[key] = pygame.mixer.Sound(path)
         except Exception as e:
             print(f"Warning: Could not load sound {key}: {e}")
     
-    # 显示游戏开始界面
     GameStartInterface(screen, sounds, core)
 
     # 初始化游戏对象
@@ -171,26 +200,47 @@ def main(highest_score):
 
 
 if __name__ == '__main__':
-    # 启动游戏和sqlite
     conn = sqlite3.connect('history.db')
     c = conn.cursor()
     c.execute("CREATE TABLE IF NOT EXISTS record (unix_timestamp INT PRIMARY KEY, score SMALLINT NOT NULL);")
-    c.execute("SELECT MAX(score) FROM record;")
-    rows = c.fetchall()
-    highest_score = 0
-    for row in rows:
-        hs = row[0]
-        if hs and str(hs).isdigit():
-            highest_score = hs
     
     while True:
-        flag, highest_score = main(highest_score)
-        if not flag:
-            break
-        # 保存分数到数据库
-        c.execute("INSERT INTO record (unix_timestamp, score) VALUES (?, ?);",
-                  (int(time.time()), highest_score))
-        conn.commit()
+        pygame.init()
+        pygame.mixer.init()
+        screen = pygame.display.set_mode(core.SCREENSIZE)
+        pygame.display.set_caption('Dino Rush')
+        
+        preload_resources(core.IMAGE_PATHS)
+        
+        c.execute("SELECT MAX(score) FROM record;")
+        rows = c.fetchall()
+        highest_score = 0
+        for row in rows:
+            hs = row[0]
+            if hs and str(hs).isdigit():
+                highest_score = hs
+        
+        mode = ModeSelectInterface(screen, core, highest_score)
+        
+        if mode == 'train':
+            pygame.quit()
+            from train import train
+            print("开始AI训练...")
+            train()
+        elif mode == 'demo':
+            pygame.quit()
+            ai_demo()
+        else:
+            play_again = True
+            while play_again:
+                flag, highest_score = main(highest_score)
+                if not flag:
+                    play_again = False
+                else:
+                    c.execute("INSERT INTO record (unix_timestamp, score) VALUES (?, ?);",
+                              (int(time.time()), highest_score))
+                    conn.commit()
+            pygame.quit()
     
     conn.commit()
     conn.close()

@@ -73,7 +73,7 @@ class Dinosaur(pygame.sprite.Sprite):
         self.movement = [0, 0]
 
     def jump(self, sounds):
-        if not self.is_jumping and not self.is_dead:
+        if not self.is_jumping and not self.is_dead and not self.is_ducking:
             self.is_jumping = True
             self.movement[1] = -self.speed
             if sounds and 'jump' in sounds:
